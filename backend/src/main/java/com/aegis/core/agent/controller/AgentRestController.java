@@ -228,7 +228,7 @@ public class AgentRestController {
         }
 
         Map<String, Object> fallback = new HashMap<>();
-        fallback.put("reply", "Standing by, sir. Core systems operational.");
+        fallback.put("reply", "Hey, I'm right here—everything is up and running whenever you want to talk.");
         fallback.put("provider", "system");
         fallback.put("timestamp", System.currentTimeMillis());
         return ResponseEntity.ok(fallback);

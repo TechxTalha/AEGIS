@@ -215,7 +215,7 @@ class AgentChatOrchestratorServiceTest {
         assertNotNull(result);
         assertEquals("DIRECT_TOOL", result.get("action"));
         assertEquals("SYS_INFO", result.get("tool"));
-        assertTrue(((String) result.get("reply")).contains("Host memory telemetry"));
+        assertTrue(((String) result.get("reply")).contains("4.0 GB used out of 8.0 GB total"));
     }
 
     @Test
@@ -256,12 +256,18 @@ class AgentChatOrchestratorServiceTest {
         Map<String, Object> result = orchestratorService.processUserMessage("Hunter", "What should we work on today?", null);
         assertNotNull(result);
 
-        ModelRequest capturedReq = captor.getValue();
-        assertNotNull(capturedReq);
-        String systemPrompt = capturedReq.getMessages().get(0).getContent();
-        assertTrue(systemPrompt.contains("### PERMANENT USER PROFILE & GROUNDING (HUNTER) ###"), "System prompt must contain ambient profile heading");
-        assertTrue(systemPrompt.contains("Hunter is the creator and architect of AEGIS"), "System prompt must include grounded memory content");
-        assertTrue(systemPrompt.contains("### LIVE SYSTEM TIME & TEMPORAL GROUNDING ###"), "System prompt must include live temporal grounding");
+        List<ModelRequest> capturedReqs = captor.getAllValues();
+        assertFalse(capturedReqs.isEmpty());
+        String reasoningPrompt = capturedReqs.get(0).getMessages().get(0).getContent();
+        assertTrue(reasoningPrompt.contains("### PERMANENT USER PROFILE & GROUNDING (HUNTER) ###"), "Reasoning prompt must contain ambient profile heading");
+        assertTrue(reasoningPrompt.contains("Hunter is the creator and architect of AEGIS"), "Reasoning prompt must include grounded memory content");
+        assertTrue(reasoningPrompt.contains("### LIVE SYSTEM TIME & TEMPORAL GROUNDING ###"), "Reasoning prompt must include live temporal grounding");
+
+        if (capturedReqs.size() > 1) {
+            String conversationPrompt = capturedReqs.get(1).getMessages().get(0).getContent();
+            assertTrue(conversationPrompt.contains("### WHAT YOU KNOW ABOUT HUNTER ###"), "Conversation prompt must contain user profile heading");
+            assertTrue(conversationPrompt.contains("Hunter is the creator and architect of AEGIS"), "Conversation prompt must include grounded memory content");
+        }
     }
 
     @Test
@@ -273,7 +279,31 @@ class AgentChatOrchestratorServiceTest {
         String reply = (String) result.get("reply");
         assertNotNull(reply);
         assertTrue(reply.contains("Rawalpindi (PKT)"), "Reply must include Rawalpindi PKT timezone");
-        assertTrue(reply.contains(", sir."), "Reply must address user as sir");
+        assertFalse(reply.contains(", sir"), "Natural companion reply should not address user as sir");
         verifyNoInteractions(modelGatewayService);
+    }
+
+    @Test
+    void testConversation_UsesWarmPlainTextGenerationPass() {
+        String reasoningJson = "{\n" +
+            "  \"action\": \"CONVERSATION\",\n" +
+            "  \"conversationalReply\": null\n" +
+            "}";
+        String warmReply = "Hey! I'm doing great, and I'm really glad you checked in. How's your night going?";
+
+        org.mockito.ArgumentCaptor<ModelRequest> captor = org.mockito.ArgumentCaptor.forClass(ModelRequest.class);
+        when(modelGatewayService.generate(captor.capture()))
+            .thenReturn(resp(reasoningJson))
+            .thenReturn(resp(warmReply));
+
+        Map<String, Object> result = orchestratorService.processUserMessage("Hunter", "Hey, how are you doing?", null);
+        assertNotNull(result);
+        assertEquals("CONVERSATION", result.get("action"));
+        assertEquals(warmReply, result.get("reply"));
+
+        List<ModelRequest> requests = captor.getAllValues();
+        assertEquals(2, requests.size(), "Conversation path should run classification then warm natural reply pass");
+        assertEquals(0.2, requests.get(0).getTemperature());
+        assertEquals(0.8, requests.get(1).getTemperature());
     }
 }

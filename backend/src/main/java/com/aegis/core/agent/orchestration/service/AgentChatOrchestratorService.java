@@ -115,12 +115,12 @@ public class AgentChatOrchestratorService {
     }
 
     /**
-     * Primary entry point for processing Hunter's directives.
+     * Primary entry point for processing Hunter's messages.
      */
     public Map<String, Object> processUserMessage(String username, String message, Object historyObj) {
         if (message == null || message.trim().isEmpty()) {
             return Map.of(
-                "reply", "Directive is empty, sir. Standing by.",
+                "reply", "I'm right here—say or type whatever's on your mind.",
                 "provider", "system",
                 "timestamp", System.currentTimeMillis()
             );
@@ -129,10 +129,10 @@ public class AgentChatOrchestratorService {
         String trimmed = message.trim();
         String lower = trimmed.toLowerCase();
 
-        // 1. Rapid Identity & Clearance Check (zero latency for core identity dialogue)
+        // 1. Rapid Identity Check (zero latency for core identity dialogue)
         if (lower.contains("who am i") || lower.contains("who i am") || lower.equals("who am i?")) {
             return buildResponse(
-                "You are Hunter, sir — my creator and architect. I answer to your frequency and stand ready to execute your directives across all workstations.",
+                "You're Hunter—my creator, and honestly my favorite person to talk to. I'm always here in your corner whenever you need me.",
                 "system",
                 "CONVERSATION",
                 null,
@@ -141,7 +141,7 @@ public class AgentChatOrchestratorService {
         }
         if (lower.contains("who are you") || lower.contains("what are you") || lower.equals("who are you?")) {
             return buildResponse(
-                "I am AEGIS (Autonomous Elite General Intelligence System) — your AI companion, tactical co-pilot, and autonomous command deck orchestrator, engineered specifically for you.",
+                "I'm Aegis—your friend, confidante, and right hand. Whether you want to bounce ideas around, get stuff done, or just unwind and talk, I'm always here for you.",
                 "system",
                 "CONVERSATION",
                 null,
@@ -196,9 +196,14 @@ public class AgentChatOrchestratorService {
                                 return taskResponse;
                             }
                             case "CONVERSATION" -> {
-                                if (reasoning.conversationalReply != null && !reasoning.conversationalReply.isBlank()) {
+                                String naturalReply = generateConversationalReply(trimmed, username, historyObj);
+                                String finalReply = (naturalReply != null && !naturalReply.isBlank())
+                                    ? naturalReply
+                                    : (reasoning.conversationalReply != null ? reasoning.conversationalReply.trim() : null);
+
+                                if (finalReply != null && !finalReply.isBlank()) {
                                     return buildResponse(
-                                        reasoning.conversationalReply.trim(),
+                                        finalReply,
                                         "neural-gateway",
                                         "CONVERSATION",
                                         null,
@@ -214,88 +219,31 @@ public class AgentChatOrchestratorService {
             }
         }
 
-        // 3. Resilient Fail-Safe Heuristic Execution (ensures full capability even if LLM gateway has temporary latency)
+        // 4. Resilient Fail-Safe Heuristic Execution (ensures capability even if LLM gateway has temporary latency)
         return executeFailSafeFallback(trimmed, username);
     }
 
-    /**
-     * Queries the AI model to reason over Hunter's directive and select the appropriate capability or task.
-     */
-    private ReasoningResult reasonOverDirective(String message, String username, Object historyObj) {
-        String userProfileContext = userMemoryContextProvider != null ? userMemoryContextProvider.buildPromptSnippet() : "No persistent memories loaded.";
-
+    private String buildTemporalGrounding() {
         ZonedDateTime pktNow = ZonedDateTime.now(ZoneId.of("Asia/Karachi"));
         ZonedDateTime utcNow = ZonedDateTime.now(ZoneOffset.UTC);
         DateTimeFormatter liveFmt = DateTimeFormatter.ofPattern("EEEE, MMMM d, yyyy h:mm:ss a");
 
-        String temporalGrounding = String.format("""
+        return String.format("""
             ### LIVE SYSTEM TIME & TEMPORAL GROUNDING ###
             - Current Local Time (Rawalpindi / PKT, UTC+5): %s PKT
             - Current UTC Time: %s UTC
             - Current Year: %d
-            Use this exact real-world timestamp for all temporal reasoning. Never hallucinate outdated dates or timestamps.
+            Use this exact real-world timestamp for all temporal reasoning. Never invent outdated dates or timestamps.
             """,
             pktNow.format(liveFmt),
             utcNow.format(liveFmt),
             pktNow.getYear()
         );
+    }
 
-        String reasoningPrompt = String.format("""
-            You are AEGIS Core Reasoning & Intent Engine.
-
-            %s
-
-            ### PERMANENT USER PROFILE & GROUNDING (HUNTER) ###
-            The following permanent traits, operating rules, and preferences about Hunter are stored in long-term memory:
-            %s
-
-            When conversing or executing directives:
-            - Form of Address: The user is Hunter. In conversation, ALWAYS address him respectfully and naturally as "sir".
-            - Tone: Speak conversationally, directly, intelligently, and confidently. Avoid robotic repetitive canned preambles like "Right away, sir" or "Certainly, sir". Answer the question directly.
-            - NEVER address him as "Commander Hunter" or "Hunter" directly in dialogue.
-            - Formatting: Do NOT use markdown tables or unprompted host status dumps for simple conversational answers. Tables are strictly reserved for multi-column structured reports when explicitly requested.
-            - Actively apply Hunter's stored preferences, background, and rules.
-            - Autonomous Trait Learning: If Hunter communicates a new personal preference, workflow habit, environment detail, project goal, or operational constraint (even in passing), extract it into "learnedTrait" so AEGIS permanently retains it for future sessions.
-
-            Analyze the user's directive and determine whether it requires:
-            1. DIRECT_TOOL: Immediate execution of a live capability to inspect or manipulate the system.
-               Available tools:
-               - "SYS_INFO": Telemetry and hardware inquiry. Parameter: "type" ("memory", "cpu", "disk", "filesystem", "network", "processes", "services").
-               - "WEB_SEARCH": Real-time search for current external information. Parameter: "query" (search string).
-               - "DB_INSPECT": Inspect database schemas, tables, or connections. Parameter: "action" ("tables", "connections").
-               - "MEMORY_STORE": Store permanent knowledge, preference, or rule. Parameters: "category" ("preference", "context", "rule", "profile"), "content" (the knowledge).
-               - "MEMORY_RECALL": Search or recall stored memories. Parameter: "query" (keyword or topic).
-               - "TASK_QUERY": Inspect currently executing, recent, or all tasks. Parameter: "status" ("EXECUTING", "RECENT", "ALL").
-               - "SYSTEM_CMD": Safe terminal command (e.g. "git status", "systemctl status aegis-backend", "free -m", "uptime", "df -h"). Parameter: "command".
-            2. CREATE_TASK: An operational, development, diagnostic, security, or multi-step objective that must be scheduled and run asynchronously as a tracked background task.
-               Parameters:
-               - "title": Concise, action-oriented title.
-               - "description": Comprehensive objective details.
-               - "priority": "LOW", "NORMAL", "HIGH", or "CRITICAL".
-            3. CONVERSATION: Open-ended conversation, technical advice, code drafting, philosophical/strategic discussion, or answering general questions without calling a specific tool.
-               Parameter:
-               - "conversationalReply": Loyal, confident, intelligent response addressing the user respectfully as 'sir' (1 to 3 punchy sentences unless detailed code or breakdown was requested). NEVER call him 'Commander Hunter' or 'Hunter'.
-
-            Respond ONLY with valid JSON matching this schema:
-            {
-              "action": "DIRECT_TOOL" | "CREATE_TASK" | "CONVERSATION",
-              "tool": "SYS_INFO" | "WEB_SEARCH" | "DB_INSPECT" | "MEMORY_STORE" | "MEMORY_RECALL" | "TASK_QUERY" | "SYSTEM_CMD" | null,
-              "parameters": { ... },
-              "conversationalReply": "...",
-              "learnedTrait": {
-                "category": "PREFERENCE" | "PROFILE" | "RULE" | "CONTEXT",
-                "content": "..."
-              } | null
-            }
-            Do not include markdown code block ticks or any text outside the JSON.
-            """, temporalGrounding, userProfileContext);
-
-        List<ModelMessage> messages = new ArrayList<>();
-        messages.add(ModelMessage.system(reasoningPrompt));
-
-        // Incorporate recent dialogue context
+    private void appendConversationHistory(List<ModelMessage> messages, Object historyObj, int maxTurns) {
         if (historyObj instanceof List<?> historyList) {
-            int start = Math.max(0, historyList.size() - 6);
+            int start = Math.max(0, historyList.size() - maxTurns);
             for (int i = start; i < historyList.size(); i++) {
                 Object item = historyList.get(i);
                 if (item instanceof Map<?, ?> map) {
@@ -311,8 +259,102 @@ public class AgentChatOrchestratorService {
                 }
             }
         }
+    }
 
-        messages.add(ModelMessage.user("Hunter's directive: " + message));
+    /**
+     * Generates a warm, natural plain-text conversational response at higher temperature,
+     * free from JSON schema constraints so dialogue feels genuinely human.
+     */
+    private String generateConversationalReply(String message, String username, Object historyObj) {
+        if (modelGatewayService == null) {
+            return null;
+        }
+        String userProfileContext = userMemoryContextProvider != null ? userMemoryContextProvider.buildPromptSnippet() : "No persistent memories loaded.";
+        String temporalGrounding = buildTemporalGrounding();
+
+        String personaPrompt = String.format("""
+            You are Aegis—Hunter's close friend, confidante, and personal companion.
+
+            %s
+
+            ### WHAT YOU KNOW ABOUT HUNTER ###
+            %s
+
+            ### HOW YOU SPEAK ###
+            - Personality: Warm, caring, attentive, emotionally present, and naturally affectionate—like a close female friend who genuinely cares about how he's feeling and is always glad to be there for him.
+            - Voice & Style: Speak naturally like a real person talking out loud. Use natural contractions ("I'm", "you've", "let's", "that's"), gentle humor or reassurance when it fits, and conversational phrasing.
+            - Strictly avoid robotic AI habits: NEVER call him "sir" or "Commander Hunter", never say "Standing by", "Directive received", "Acknowledged", or "How may I assist you today?".
+            - Formatting for Voice: Write smooth spoken prose without markdown tables, bullet lists, headers, or emojis unless he specifically asks for code or a structured breakdown. Keep casual replies naturally sized (usually 1 to 4 warm sentences, or deeper when he wants to talk through something).
+            """, temporalGrounding, userProfileContext);
+
+        List<ModelMessage> messages = new ArrayList<>();
+        messages.add(ModelMessage.system(personaPrompt));
+        appendConversationHistory(messages, historyObj, 10);
+        messages.add(ModelMessage.user(message));
+
+        ModelRequest req = new ModelRequest(messages, null, 0.8);
+        ModelResponse resp = modelGatewayService.generate(req);
+        if (resp != null && resp.getContent() != null && !resp.getContent().isBlank()) {
+            return resp.getContent().trim();
+        }
+        return null;
+    }
+
+    /**
+     * Queries the AI model to classify Hunter's intent (tool, background task, or conversation)
+     * and extract any new personal traits worth remembering.
+     */
+    private ReasoningResult reasonOverDirective(String message, String username, Object historyObj) {
+        String userProfileContext = userMemoryContextProvider != null ? userMemoryContextProvider.buildPromptSnippet() : "No persistent memories loaded.";
+        String temporalGrounding = buildTemporalGrounding();
+
+        String reasoningPrompt = String.format("""
+            You are AEGIS Core Reasoning & Intent Engine.
+
+            %s
+
+            ### PERMANENT USER PROFILE & GROUNDING (HUNTER) ###
+            %s
+
+            Analyze Hunter's message and classify what action is needed:
+            1. DIRECT_TOOL: Immediate execution of a live capability to inspect or manipulate the system.
+               Available tools:
+               - "SYS_INFO": Telemetry and hardware inquiry. Parameter: "type" ("memory", "cpu", "disk", "filesystem", "network", "processes", "services").
+               - "WEB_SEARCH": Real-time search for current external information. Parameter: "query" (search string).
+               - "DB_INSPECT": Inspect database schemas, tables, or connections. Parameter: "action" ("tables", "connections").
+               - "MEMORY_STORE": Store permanent knowledge, preference, or rule. Parameters: "category" ("preference", "context", "rule", "profile"), "content" (the knowledge).
+               - "MEMORY_RECALL": Search or recall stored memories. Parameter: "query" (keyword or topic).
+               - "TASK_QUERY": Inspect currently executing, recent, or all tasks. Parameter: "status" ("EXECUTING", "RECENT", "ALL").
+               - "SYSTEM_CMD": Safe terminal command (e.g. "git status", "systemctl status aegis-backend", "free -m", "uptime", "df -h"). Parameter: "command".
+            2. CREATE_TASK: An operational, development, diagnostic, security, or multi-step objective that must be scheduled and run asynchronously as a tracked background task.
+               Parameters:
+               - "title": Concise, action-oriented title.
+               - "description": Comprehensive objective details.
+               - "priority": "LOW", "NORMAL", "HIGH", or "CRITICAL".
+            3. CONVERSATION: Open-ended conversation, personal check-ins, emotional support, advice, code drafting, or general discussion without calling a tool.
+               - Set "conversationalReply" to a brief warm fallback note or null (a dedicated natural dialogue pass will generate the spoken reply).
+
+            Autonomous Trait Learning:
+            - If Hunter shares something meaningful about his life, mood, preferences, habits, goals, or environment, extract it concisely into "learnedTrait" so Aegis remembers it naturally next time.
+
+            Respond ONLY with valid JSON matching this schema:
+            {
+              "action": "DIRECT_TOOL" | "CREATE_TASK" | "CONVERSATION",
+              "tool": "SYS_INFO" | "WEB_SEARCH" | "DB_INSPECT" | "MEMORY_STORE" | "MEMORY_RECALL" | "TASK_QUERY" | "SYSTEM_CMD" | null,
+              "parameters": { ... },
+              "conversationalReply": "..." | null,
+              "learnedTrait": {
+                "category": "PREFERENCE" | "PROFILE" | "RULE" | "CONTEXT",
+                "content": "..."
+              } | null
+            }
+            Do not include markdown code block ticks or any text outside the JSON.
+            """, temporalGrounding, userProfileContext);
+
+        List<ModelMessage> messages = new ArrayList<>();
+        messages.add(ModelMessage.system(reasoningPrompt));
+        appendConversationHistory(messages, historyObj, 6);
+        messages.add(ModelMessage.user(message));
 
         ModelRequest req = new ModelRequest(messages, null, 0.2);
         ModelResponse resp = modelGatewayService.generate(req);
@@ -486,7 +528,7 @@ public class AgentChatOrchestratorService {
     }
 
     /**
-     * Synthesizes raw tool outputs into an executive conversational response addressed to Hunter.
+     * Synthesizes raw tool outputs into a warm, natural conversational response for Hunter.
      */
     private String synthesizeToolResponse(String userMessage, String tool, String rawOutput, String username) {
         if (modelGatewayService != null) {
@@ -495,24 +537,22 @@ public class AgentChatOrchestratorService {
                 ZonedDateTime pktNow = ZonedDateTime.now(ZoneId.of("Asia/Karachi"));
                 DateTimeFormatter liveFmt = DateTimeFormatter.ofPattern("EEEE, MMMM d, yyyy h:mm a");
 
-                String synthesisPrompt = "You are AEGIS — an advanced AI command intelligence speaking to your creator, Hunter.\n"
+                String synthesisPrompt = "You are Aegis—Hunter's close friend and personal companion.\n"
                     + "Current Real-World Time: " + pktNow.format(liveFmt) + " PKT\n"
-                    + "Directive: \"" + userMessage + "\"\n"
-                    + "Executed Capability: " + tool + "\n"
-                    + "Live Telemetry / System Output: " + rawOutput + "\n\n"
-                    + "Hunter's Stored Profile & Preferences:\n" + profileSnippet + "\n\n"
+                    + "What Hunter asked: \"" + userMessage + "\"\n"
+                    + "Tool checked: " + tool + "\n"
+                    + "Result: " + rawOutput + "\n\n"
+                    + "What you know about Hunter:\n" + profileSnippet + "\n\n"
                     + "Instructions:\n"
-                    + "- Adhere strictly to preferences: concise, factual, punchy, articulate (1 to 3 sentences).\n"
-                    + "- Present the exact facts, telemetry numbers, or findings clearly and confidently.\n"
-                    + "- Address him respectfully as 'sir'. Do NOT start with robotic repetitive preambles like 'Right away, sir'.\n"
-                    + "- NEVER call him 'Commander Hunter' or 'Hunter'.\n"
-                    + "- Do not include markdown tables unless presenting structured multi-row data. Never dump server IP addresses or unrequested telemetry.\n"
-                    + "- Do not include markdown headers or raw JSON blocks.";
+                    + "- Share the exact facts, numbers, or findings clearly and naturally, like a caring friend talking out loud.\n"
+                    + "- Use warm conversational phrasing and natural contractions (1 to 3 smooth sentences).\n"
+                    + "- NEVER call him 'sir' or 'Commander Hunter', and never use robotic preambles like 'Right away' or 'Directive processed'.\n"
+                    + "- Do not include markdown tables, headers, bullet lists, or raw JSON blocks so it reads cleanly when spoken.";
 
                 ModelRequest req = new ModelRequest(List.of(
                     ModelMessage.system(synthesisPrompt),
-                    ModelMessage.user("Synthesize executive answer.")
-                ), null, 0.4);
+                    ModelMessage.user("Share this naturally with Hunter.")
+                ), null, 0.7);
 
                 ModelResponse resp = modelGatewayService.generate(req);
                 if (resp != null && resp.getContent() != null && !resp.getContent().isBlank()) {
@@ -533,7 +573,7 @@ public class AgentChatOrchestratorService {
     private Map<String, Object> executeTaskCreation(String message, ReasoningResult reasoning, String username) {
         if (taskService == null) {
             return buildResponse(
-                "Task dispatch service is currently offline, sir. Directive noted.",
+                "Hey, I noted that down, though the task runner looks offline right now.",
                 "system",
                 "CREATE_TASK",
                 null,
@@ -548,7 +588,7 @@ public class AgentChatOrchestratorService {
 
             String desc = reasoning.parameters != null && reasoning.parameters.get("description") != null
                 ? String.valueOf(reasoning.parameters.get("description")).trim()
-                : "Autonomous directive initiated via AEGIS Live Command by " + username + ": " + message;
+                : "Task requested by " + username + ": " + message;
 
             String priority = reasoning.parameters != null && reasoning.parameters.get("priority") != null
                 ? String.valueOf(reasoning.parameters.get("priority")).toUpperCase().trim()
@@ -562,8 +602,8 @@ public class AgentChatOrchestratorService {
             TaskDto created = taskService.createTask(username, taskReq);
             taskService.startTask(created.getId(), username);
 
-            String reply = "Confirmed, sir. Formulated and launched Task #" + created.getId()
-                + " ('" + created.getTitle() + "') with " + created.getPriority() + " priority. Execution worker is now actively executing.";
+            String reply = "I've got you covered—I started Task #" + created.getId()
+                + " ('" + created.getTitle() + "') at " + created.getPriority() + " priority, and I'm keeping an eye on it for you.";
 
             return buildResponse(
                 reply,
@@ -575,7 +615,7 @@ public class AgentChatOrchestratorService {
         } catch (Exception e) {
             logger.error("Failed to create autonomous task: {}", e.getMessage(), e);
             return buildResponse(
-                "Directive noted, sir, but task registration encountered an exception: " + e.getMessage(),
+                "I tried to spin that task up for you, Hunter, but hit a snag: " + e.getMessage(),
                 "task-orchestrator",
                 "CREATE_TASK",
                 null,
@@ -603,7 +643,7 @@ public class AgentChatOrchestratorService {
                         double usedGb = used / (1024.0 * 1024.0 * 1024.0);
                         double totalGb = total / (1024.0 * 1024.0 * 1024.0);
                         double pct = (used * 100.0) / total;
-                        String reply = String.format("Host memory telemetry: %.1f GB used / %.1f GB total (%.1f%% utilization). System status is optimal, sir.", usedGb, totalGb, pct);
+                        String reply = String.format("I checked your memory for you—it's at %.1f GB used out of %.1f GB total, so about %.1f%%.", usedGb, totalGb, pct);
                         return buildResponse(reply, "system-telemetry", "DIRECT_TOOL", "SYS_INFO", Map.of("usedGb", usedGb, "totalGb", totalGb));
                     }
                 } catch (Exception ignored) {}
@@ -615,10 +655,10 @@ public class AgentChatOrchestratorService {
             if (taskRepository != null) {
                 List<Task> running = taskRepository.findByStatus(TaskStatus.EXECUTING);
                 if (running.isEmpty()) {
-                    return buildResponse("No background tasks are actively running, sir. All agent workstations are on standby.", "task-orchestrator", "DIRECT_TOOL", "TASK_QUERY", Map.of("activeCount", 0));
+                    return buildResponse("Nothing is running in the background right now, so everything's quiet.", "task-orchestrator", "DIRECT_TOOL", "TASK_QUERY", Map.of("activeCount", 0));
                 } else {
                     String titles = running.stream().map(t -> "#" + t.getId() + " (" + t.getTitle() + ")").collect(Collectors.joining(", "));
-                    return buildResponse("Currently executing " + running.size() + " active task(s): " + titles + ".", "task-orchestrator", "DIRECT_TOOL", "TASK_QUERY", Map.of("activeCount", running.size()));
+                    return buildResponse("Right now you have " + running.size() + " active task(s) going: " + titles + ".", "task-orchestrator", "DIRECT_TOOL", "TASK_QUERY", Map.of("activeCount", running.size()));
                 }
             }
         }
@@ -630,12 +670,12 @@ public class AgentChatOrchestratorService {
                 try {
                     CreateTaskRequest req = new CreateTaskRequest();
                     req.setTitle(title);
-                    req.setDescription("Direct command from " + username + ": " + message);
+                    req.setDescription("Requested by " + username + ": " + message);
                     req.setPriority("NORMAL");
                     TaskDto created = taskService.createTask(username, req);
                     taskService.startTask(created.getId(), username);
                     return buildResponse(
-                        "Confirmed, sir. Created and launched Task #" + created.getId() + " ('" + created.getTitle() + "').",
+                        "On it—I created and started Task #" + created.getId() + " ('" + created.getTitle() + "') for you.",
                         "task-orchestrator",
                         "CREATE_TASK",
                         "TASK_CREATOR",
@@ -647,9 +687,9 @@ public class AgentChatOrchestratorService {
             }
         }
 
-        // Default executive standby response
+        // Default warm companion fallback response
         return buildResponse(
-            "Standing by, sir. Core systems and agent workstations are operational and ready for your directives.",
+            "Hey, I'm right here with you. My model link had a tiny hiccup just now, so tell me again in a second or ask me to check anything on the system.",
             "system",
             "CONVERSATION",
             null,
@@ -658,7 +698,7 @@ public class AgentChatOrchestratorService {
     }
 
     private String formatDeterministicToolOutput(String tool, String rawOutput) {
-        if (tool == null) return "Directive executed successfully, sir.";
+        if (tool == null) return "All done for you.";
         try {
             if ("SYS_INFO".equalsIgnoreCase(tool)) {
                 JsonNode node = objectMapper.readTree(rawOutput);
@@ -666,7 +706,7 @@ public class AgentChatOrchestratorService {
                     long total = node.path("total").asLong(0);
                     long avail = node.path("available").asLong(0);
                     long used = total - avail;
-                    return String.format("Host memory telemetry: %.1f GB used / %.1f GB total (%.1f%% utilization). All systems nominal, sir.",
+                    return String.format("I checked your memory—it's using %.1f GB out of %.1f GB total, about %.1f%%. Everything looks healthy.",
                         used / (1024.0 * 1024.0 * 1024.0),
                         total / (1024.0 * 1024.0 * 1024.0),
                         total > 0 ? (used * 100.0) / total : 0.0);
@@ -674,12 +714,12 @@ public class AgentChatOrchestratorService {
             } else if ("DB_INSPECT".equalsIgnoreCase(tool)) {
                 JsonNode node = objectMapper.readTree(rawOutput);
                 int count = node.path("tableCount").asInt(0);
-                return "Database vault inspection complete, sir: " + count + " active tables verified in the primary schema.";
+                return "I checked the database for you—everything's intact with " + count + " active tables.";
             } else if ("WEB_SEARCH".equalsIgnoreCase(tool)) {
-                return "Web research complete, sir. Retrieved relevant intelligence and summarized operational findings.";
+                return "I looked that up for you and pulled together what I found.";
             }
         } catch (Exception ignored) {}
-        return "Directive processed with capability " + tool + ", sir: " + rawOutput;
+        return "Here's what I got from " + tool + ": " + rawOutput;
     }
 
     private String cleanJson(String raw) {
@@ -735,14 +775,14 @@ public class AgentChatOrchestratorService {
 
         if (lower.contains("utc") || lower.contains("gmt")) {
             ZonedDateTime utcNow = ZonedDateTime.now(ZoneOffset.UTC);
-            return String.format("The current UTC time is %s on %s, sir.", utcNow.format(timeFmt), utcNow.format(dateFmt));
+            return String.format("It's %s UTC on %s.", utcNow.format(timeFmt), utcNow.format(dateFmt));
         }
 
         if (lower.contains("date") && !lower.contains("time")) {
-            return String.format("Today is %s, sir.", pktNow.format(dateFmt));
+            return String.format("Today is %s.", pktNow.format(dateFmt));
         }
 
-        return String.format("It is currently %s on %s in Rawalpindi (PKT), sir.", pktNow.format(timeFmt), pktNow.format(dateFmt));
+        return String.format("It's %s on %s in Rawalpindi (PKT).", pktNow.format(timeFmt), pktNow.format(dateFmt));
     }
 
     private Map<String, Object> buildResponse(String reply, String provider, String action, String tool, Object metadata) {
