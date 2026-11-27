@@ -61,7 +61,7 @@ const cleanTextForSpeech = (rawText) => {
     if (!rawText) return '';
     return rawText
         // Replace markdown tables with a smooth spoken transition
-        .replace(/\|[^\n]+\|\n\|[-:| ]+\|\n(?:\|[^\n]+\|\n?)+/g, 'Here is the requested telemetry table, sir. ')
+        .replace(/\|[^\n]+\|\n\|[-:| ]+\|\n(?:\|[^\n]+\|\n?)+/g, 'I pulled up those details for you. ')
         // Remove markdown headers (#, ##, ###)
         .replace(/^#{1,6}\s+/gm, '')
         // Remove bold / italic markup
@@ -80,9 +80,9 @@ const cleanTextForSpeech = (rawText) => {
 };
 
 /**
- * LiveTalkSession (Left Column Command Assistant)
- * Unified single-surface voice and text interface with Hands-Free "Aegis" Wake Word.
- * High-fidelity neural voice synthesis and executive command aesthetic.
+ * LiveTalkSession (Left Column Companion Assistant)
+ * Unified single-surface voice and text interface with Hands-Free "Aegis" Wake Word
+ * and OpenAI Neural TTS playback (with automatic browser speechSynthesis fallback).
  */
 const LiveTalkSession = ({ onSpeakingChange }) => {
     const [isMicActive, setIsMicActive] = useState(false);
@@ -118,7 +118,7 @@ const LiveTalkSession = ({ onSpeakingChange }) => {
         {
             id: 1,
             sender: 'ai',
-            text: 'AEGIS Core is online. Say "Aegis" or speak/type directives, sir.',
+            text: 'Hey! I\'m right here whenever you want to talk. Say "Aegis" or type anytime.',
             time: '00:00'
         }
     ]);
@@ -130,6 +130,10 @@ const LiveTalkSession = ({ onSpeakingChange }) => {
     const awakenedTimerRef = useRef(null);
     const activeUtteranceRef = useRef(null);
     const availableVoicesRef = useRef([]);
+    const audioElementRef = useRef(null);
+    const activeAudioUrlRef = useRef(null);
+    const ttsAbortControllerRef = useRef(null);
+    const speakRequestSeqRef = useRef(0);
 
     // State refs to prevent stale closures in recognition event handlers
     const isWakeWordEnabledRef = useRef(isWakeWordEnabled);
@@ -219,15 +223,26 @@ const LiveTalkSession = ({ onSpeakingChange }) => {
         return anyEn || voices[0];
     };
 
-    // Voice synthesis with GC protection, natural cadence, and text cleaning
-    const speakText = (text) => {
-        if (!isVoiceOutputEnabled) {
-            scheduleWakeWordRestart(500);
-            return;
+    const revokeActiveAudioUrl = () => {
+        if (activeAudioUrlRef.current) {
+            try {
+                URL.revokeObjectURL(activeAudioUrlRef.current);
+            } catch (e) {}
+            activeAudioUrlRef.current = null;
         }
+    };
 
+    const getOrCreateAudioElement = () => {
+        if (!audioElementRef.current) {
+            audioElementRef.current = new Audio();
+            audioElementRef.current.preload = 'auto';
+        }
+        return audioElementRef.current;
+    };
+
+    const speakWithBrowserFallback = (spokenContent) => {
         if (!('speechSynthesis' in window)) {
-            simulateSpeaking(text);
+            simulateSpeaking(spokenContent);
             return;
         }
 
@@ -237,16 +252,9 @@ const LiveTalkSession = ({ onSpeakingChange }) => {
             console.warn(e);
         }
 
-        const spokenContent = cleanTextForSpeech(text);
-        if (!spokenContent) {
-            scheduleWakeWordRestart(500);
-            return;
-        }
-
         const utterance = new SpeechSynthesisUtterance(spokenContent);
-        // Slightly faster, articulate cadence with subtle warmth for a human command co-pilot feel
-        utterance.rate = 1.02;
-        utterance.pitch = 0.98;
+        utterance.rate = 1.0;
+        utterance.pitch = 1.02;
 
         const bestVoice = getBestVoice();
         if (bestVoice) utterance.voice = bestVoice;
@@ -281,7 +289,105 @@ const LiveTalkSession = ({ onSpeakingChange }) => {
         window.speechSynthesis.speak(utterance);
     };
 
+    // Primary OpenAI Neural TTS playback with automatic browser speechSynthesis fallback
+    const speakText = async (text) => {
+        if (!isVoiceOutputEnabled) {
+            scheduleWakeWordRestart(500);
+            return;
+        }
+
+        const spokenContent = cleanTextForSpeech(text);
+        if (!spokenContent) {
+            scheduleWakeWordRestart(500);
+            return;
+        }
+
+        const requestSeq = ++speakRequestSeqRef.current;
+        if (ttsAbortControllerRef.current) {
+            ttsAbortControllerRef.current.abort();
+        }
+        const abortController = new AbortController();
+        ttsAbortControllerRef.current = abortController;
+
+        try {
+            const response = await axiosInstance.post(
+                '/voice/speak',
+                { text: spokenContent },
+                { responseType: 'blob', signal: abortController.signal }
+            );
+
+            if (requestSeq !== speakRequestSeqRef.current || abortController.signal.aborted) {
+                return;
+            }
+
+            const audioBlob = response.data;
+            if (!audioBlob || audioBlob.size === 0) {
+                speakWithBrowserFallback(spokenContent);
+                return;
+            }
+
+            revokeActiveAudioUrl();
+            const objectUrl = URL.createObjectURL(audioBlob);
+            activeAudioUrlRef.current = objectUrl;
+
+            const audio = getOrCreateAudioElement();
+            audio.pause();
+            audio.src = objectUrl;
+
+            const cleanupAudio = () => {
+                setIsAiSpeaking(false);
+                onSpeakingChange?.(false);
+                audio.onplay = null;
+                audio.onended = null;
+                audio.onerror = null;
+                revokeActiveAudioUrl();
+                scheduleWakeWordRestart(700);
+            };
+
+            audio.onplay = () => {
+                setIsAiSpeaking(true);
+                onSpeakingChange?.(true);
+                stopWakeWordListener();
+            };
+            audio.onended = cleanupAudio;
+            audio.onerror = () => {
+                cleanupAudio();
+            };
+
+            await audio.play();
+        } catch (err) {
+            if (err?.name === 'CanceledError' || err?.name === 'AbortError' || err?.code === 'ERR_CANCELED') {
+                return;
+            }
+            if (requestSeq !== speakRequestSeqRef.current) {
+                return;
+            }
+            console.debug('OpenAI TTS unavailable or blocked, using browser fallback:', err?.message || err);
+            speakWithBrowserFallback(spokenContent);
+        } finally {
+            if (ttsAbortControllerRef.current === abortController) {
+                ttsAbortControllerRef.current = null;
+            }
+        }
+    };
+
     const stopSpeaking = () => {
+        speakRequestSeqRef.current += 1;
+        if (ttsAbortControllerRef.current) {
+            ttsAbortControllerRef.current.abort();
+            ttsAbortControllerRef.current = null;
+        }
+        if (audioElementRef.current) {
+            try {
+                audioElementRef.current.onplay = null;
+                audioElementRef.current.onended = null;
+                audioElementRef.current.onerror = null;
+                audioElementRef.current.pause();
+                audioElementRef.current.currentTime = 0;
+            } catch (e) {}
+        }
+        revokeActiveAudioUrl();
+
         if ('speechSynthesis' in window) {
             try {
                 window.speechSynthesis.cancel();
@@ -469,7 +575,7 @@ const LiveTalkSession = ({ onSpeakingChange }) => {
 
             recognition.onstart = () => {
                 setIsMicActive(true);
-                setListeningInterim(prefilledText || 'Awakened. Listening, sir...');
+                setListeningInterim(prefilledText || "I'm listening...");
             };
 
             recognition.onresult = (event) => {
@@ -511,8 +617,20 @@ const LiveTalkSession = ({ onSpeakingChange }) => {
         }
     };
 
+    // Unlock shared Audio element on user gesture (helps iOS Safari allow playback after async API calls)
+    const unlockAudioPlayback = () => {
+        try {
+            const audio = getOrCreateAudioElement();
+            if (!audio.src) {
+                audio.src = 'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
+                audio.play().then(() => audio.pause()).catch(() => {});
+            }
+        } catch (e) {}
+    };
+
     // Toggle Microphone (Manual Click)
     const toggleMic = async () => {
+        unlockAudioPlayback();
         if (isMicActive) {
             try {
                 activeRecognitionRef.current?.stop();
@@ -578,6 +696,13 @@ const LiveTalkSession = ({ onSpeakingChange }) => {
         };
     }, [isWakeWordEnabled]);
 
+    // Cleanup active audio / TTS requests on unmount
+    useEffect(() => {
+        return () => {
+            stopSpeaking();
+        };
+    }, []);
+
     // Unified message dispatcher for both voice and text
     const handleSendMessage = async (rawText, isVoice = false) => {
         const text = (rawText || inputMessage || '').trim();
@@ -606,7 +731,7 @@ const LiveTalkSession = ({ onSpeakingChange }) => {
                 message: text,
                 history: history 
             });
-            const aiReply = res.data?.reply || "Directive received, sir. Standing by.";
+            const aiReply = res.data?.reply || "I'm right here—tell me what's on your mind.";
 
             const aiMsg = {
                 id: Date.now() + 1,
@@ -620,11 +745,11 @@ const LiveTalkSession = ({ onSpeakingChange }) => {
             console.error('Chat error:', err);
             let aiReply;
             if (err.response?.status === 401 || err.response?.status === 403) {
-                aiReply = "Session expired, sir. Please sign in again to refresh command clearance.";
+                aiReply = "Looks like your session timed out—sign back in so we can keep talking.";
             } else if (err.response?.data?.message) {
-                aiReply = `AEGIS advisory: ${err.response.data.message}`;
+                aiReply = err.response.data.message;
             } else {
-                aiReply = "AEGIS telemetry momentarily unreachable. Retrying neural link.";
+                aiReply = "I hit a quick connection hiccup—try saying that again in a second.";
             }
 
             const aiMsg = {
@@ -643,13 +768,14 @@ const LiveTalkSession = ({ onSpeakingChange }) => {
 
     const handleFormSubmit = (e) => {
         e?.preventDefault();
+        unlockAudioPlayback();
         handleSendMessage();
     };
 
     const wakeLabel = hasAwakenedOnce ? 'Wake: "Aegis"' : 'Wake: "Hello Aegis"';
     const wakePlaceholder = hasAwakenedOnce 
-        ? 'Say "Aegis" or type directive...' 
-        : 'Say "Hello Aegis" or type directive...';
+        ? 'Say "Aegis" or talk to me...' 
+        : 'Say "Hello Aegis" or talk to me...';
 
     return (
         <div className={`w-full h-[650px] rounded-3xl bg-gradient-to-b from-[#0a0f1b] via-[#080d16] to-[#060a11] border p-3 flex flex-col justify-between shadow-[0_16px_48px_rgba(0,0,0,0.85)] overflow-hidden select-none transition-all duration-300 ${
@@ -820,10 +946,10 @@ const LiveTalkSession = ({ onSpeakingChange }) => {
 
                         <span className="text-[11px] font-mono truncate text-gray-200">
                             {isAiSpeaking 
-                                ? 'Voicing response...' 
+                                ? 'Speaking...' 
                                 : isAwakened && !listeningInterim
-                                    ? 'Awakened... listening, sir'
-                                    : listeningInterim || 'Listening for directive, sir...'}
+                                    ? "I'm listening..."
+                                    : listeningInterim || "I'm listening..."}
                         </span>
                     </div>
 
@@ -893,10 +1019,10 @@ const LiveTalkSession = ({ onSpeakingChange }) => {
                         onChange={(e) => setInputMessage(e.target.value)}
                         placeholder={
                             isMicActive 
-                                ? "Listening to voice..." 
+                                ? "Listening to you..." 
                                 : isWakeWordEnabled 
                                     ? wakePlaceholder
-                                    : "Directive or speak command..."
+                                    : "Message Aegis..."
                         }
                         className="flex-1 bg-transparent border-none text-xs text-white placeholder-gray-500 focus:outline-none px-2 font-sans"
                         disabled={isWaitingForAi}
@@ -907,7 +1033,7 @@ const LiveTalkSession = ({ onSpeakingChange }) => {
                         type="submit"
                         disabled={!inputMessage.trim() || isWaitingForAi}
                         className="w-9 h-9 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-[#0B0F19] flex items-center justify-center font-bold transition-all shadow-neon text-xs cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed flex-shrink-0 active:scale-95"
-                        title="Send Directive"
+                        title="Send Message"
                     >
                         <SendOutlined />
                     </button>
