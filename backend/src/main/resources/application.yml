@@ -87,5 +87,12 @@ aegis:
       endpoint: ${AEGIS_MODEL_FALLBACK3_ENDPOINT:https://openrouter.ai/api/v1}
       api-key: ${AEGIS_MODEL_FALLBACK3_API_KEY:}
       model-name: ${AEGIS_MODEL_FALLBACK3_NAME:meta-llama/llama-3.1-8b-instruct:free}
+  tts:
+    enabled: ${AEGIS_TTS_ENABLED:true}
+    endpoint: ${AEGIS_TTS_ENDPOINT:https://api.openai.com/v1/audio/speech}
+    api-key: ${AEGIS_TTS_API_KEY:${OPENAI_API_KEY:}}
+    model: ${AEGIS_TTS_MODEL:gpt-4o-mini-tts}
+    voice: ${AEGIS_TTS_VOICE:nova}
+    speed: ${AEGIS_TTS_SPEED:1.0}
 
 
