@@ -294,6 +294,23 @@ function runTests() {
     }
   });
 
+  // 15. Reuses existing OpenAI key from AEGIS_MODEL_PRIMARY_API_KEY for TTS even when chat routes to Gemini
+  test('Preserves OpenAI key from AEGIS_MODEL_PRIMARY_API_KEY for AEGIS_TTS_API_KEY when Gemini handles chat', () => {
+    const content = generateEnvContent({
+      SERVER_HOST: '127.0.0.1',
+      SPRING_DATASOURCE_URL: 'jdbc:mysql://localhost:3306/aegis',
+      SPRING_DATASOURCE_USERNAME: 'aegis_user',
+      SPRING_DATASOURCE_PASSWORD: 'secure_password_123',
+      JWT_SECRET: 'a_very_secure_jwt_secret_key_at_least_32_characters_long',
+      AEGIS_SECRET_KEY: 'a_very_secure_master_encryption_key_at_least_32_chars',
+      AEGIS_MODEL_PRIMARY_API_KEY: 'sk-proj-existing-openai-key',
+      AEGIS_MODEL_FALLBACK2_API_KEY: 'AIzaSyMockGeminiKey123'
+    });
+
+    assert(content.includes('AEGIS_MODEL_PRIMARY_API_KEY="AIzaSyMockGeminiKey123"'), 'Primary chat key should route to Gemini');
+    assert(content.includes('AEGIS_TTS_API_KEY="sk-proj-existing-openai-key"'), 'TTS should reuse existing OpenAI key');
+  });
+
   console.log(`\nAll ${passed} tests passed successfully!`);
 }
 

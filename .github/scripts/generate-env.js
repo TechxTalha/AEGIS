@@ -93,6 +93,16 @@ function generateEnvContent(env) {
   const geminiKey = env.AEGIS_MODEL_FALLBACK2_API_KEY || 
     (env.AEGIS_MODEL_PRIMARY_API_KEY && (env.AEGIS_MODEL_PRIMARY_API_KEY.startsWith('AQ.') || env.AEGIS_MODEL_PRIMARY_API_KEY.startsWith('AIzaSy')) ? env.AEGIS_MODEL_PRIMARY_API_KEY : null);
 
+  // Preserve any existing OpenAI key (sk-...) for OpenAI TTS even if chat routes to Gemini
+  const isOpenAiKey = (val) => typeof val === 'string' && val.trim().startsWith('sk-');
+  const ttsApiKey =
+    (env.AEGIS_TTS_API_KEY && String(env.AEGIS_TTS_API_KEY).trim() !== '' && !String(env.AEGIS_TTS_API_KEY).trim().startsWith('AIza') && !String(env.AEGIS_TTS_API_KEY).trim().startsWith('AQ.')
+      ? String(env.AEGIS_TTS_API_KEY).trim()
+      : '') ||
+    (env.OPENAI_API_KEY && String(env.OPENAI_API_KEY).trim()) ||
+    (isOpenAiKey(env.AEGIS_MODEL_PRIMARY_API_KEY) ? String(env.AEGIS_MODEL_PRIMARY_API_KEY).trim() : '') ||
+    (isOpenAiKey(env.AEGIS_MODEL_API_KEY) ? String(env.AEGIS_MODEL_API_KEY).trim() : '');
+
   let primaryProvider = env.AEGIS_MODEL_PRIMARY_PROVIDER || (geminiKey ? 'gemini' : 'openai');
   let primaryEndpoint = env.AEGIS_MODEL_PRIMARY_ENDPOINT || (geminiKey ? 'https://generativelanguage.googleapis.com/v1beta/openai/' : 'https://api.openai.com/v1');
   let primaryApiKey = env.AEGIS_MODEL_PRIMARY_API_KEY;
@@ -170,6 +180,14 @@ function generateEnvContent(env) {
     `AEGIS_MODEL_FALLBACK3_ENDPOINT=${serializeSystemdValue(env.AEGIS_MODEL_FALLBACK3_ENDPOINT || 'https://openrouter.ai/api/v1', 'AEGIS_MODEL_FALLBACK3_ENDPOINT')}`,
     `AEGIS_MODEL_FALLBACK3_API_KEY=${serializeSystemdValue(env.AEGIS_MODEL_FALLBACK3_API_KEY, 'AEGIS_MODEL_FALLBACK3_API_KEY')}`,
     `AEGIS_MODEL_FALLBACK3_NAME=${serializeSystemdValue(env.AEGIS_MODEL_FALLBACK3_NAME || 'meta-llama/llama-3.1-8b-instruct:free', 'AEGIS_MODEL_FALLBACK3_NAME')}`,
+    '',
+    '# --- OpenAI Neural Text-to-Speech ---',
+    `AEGIS_TTS_ENABLED=${serializeSystemdValue(env.AEGIS_TTS_ENABLED || 'true', 'AEGIS_TTS_ENABLED')}`,
+    `AEGIS_TTS_ENDPOINT=${serializeSystemdValue(env.AEGIS_TTS_ENDPOINT || 'https://api.openai.com/v1/audio/speech', 'AEGIS_TTS_ENDPOINT')}`,
+    `AEGIS_TTS_API_KEY=${serializeSystemdValue(ttsApiKey, 'AEGIS_TTS_API_KEY')}`,
+    `AEGIS_TTS_MODEL=${serializeSystemdValue(env.AEGIS_TTS_MODEL || 'gpt-4o-mini-tts', 'AEGIS_TTS_MODEL')}`,
+    `AEGIS_TTS_VOICE=${serializeSystemdValue(env.AEGIS_TTS_VOICE || 'nova', 'AEGIS_TTS_VOICE')}`,
+    `AEGIS_TTS_SPEED=${serializeSystemdValue(env.AEGIS_TTS_SPEED || '1.0', 'AEGIS_TTS_SPEED')}`,
     ''
   ];
 

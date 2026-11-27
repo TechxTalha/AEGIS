@@ -159,6 +159,12 @@ jobs:
           AEGIS_MODEL_FALLBACK3_ENDPOINT: ${{ secrets.AEGIS_MODEL_FALLBACK3_ENDPOINT || 'https://openrouter.ai/api/v1' }}
           AEGIS_MODEL_FALLBACK3_API_KEY: ${{ secrets.AEGIS_MODEL_FALLBACK3_API_KEY }}
           AEGIS_MODEL_FALLBACK3_NAME: ${{ secrets.AEGIS_MODEL_FALLBACK3_NAME || 'meta-llama/llama-3.1-8b-instruct:free' }}
+          AEGIS_TTS_ENABLED: ${{ secrets.AEGIS_TTS_ENABLED || 'true' }}
+          AEGIS_TTS_ENDPOINT: ${{ secrets.AEGIS_TTS_ENDPOINT || 'https://api.openai.com/v1/audio/speech' }}
+          AEGIS_TTS_API_KEY: ${{ secrets.AEGIS_TTS_API_KEY || secrets.OPENAI_API_KEY || secrets.AEGIS_MODEL_PRIMARY_API_KEY || secrets.AEGIS_MODEL_API_KEY }}
+          AEGIS_TTS_MODEL: ${{ secrets.AEGIS_TTS_MODEL || 'gpt-4o-mini-tts' }}
+          AEGIS_TTS_VOICE: ${{ secrets.AEGIS_TTS_VOICE || 'nova' }}
+          AEGIS_TTS_SPEED: ${{ secrets.AEGIS_TTS_SPEED || '1.0' }}
         run: |
           node .github/scripts/generate-env.js
 
