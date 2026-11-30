@@ -134,6 +134,8 @@ const LiveTalkSession = ({ onSpeakingChange }) => {
     const activeAudioUrlRef = useRef(null);
     const ttsAbortControllerRef = useRef(null);
     const speakRequestSeqRef = useRef(0);
+    const isPreparingSpeechRef = useRef(false);
+    const hasShownTtsFallbackNoticeRef = useRef(false);
 
     // State refs to prevent stale closures in recognition event handlers
     const isWakeWordEnabledRef = useRef(isWakeWordEnabled);
@@ -241,15 +243,21 @@ const LiveTalkSession = ({ onSpeakingChange }) => {
     };
 
     const speakWithBrowserFallback = (spokenContent) => {
+        isPreparingSpeechRef.current = false;
+        stopWakeWordListener();
+
         if (!('speechSynthesis' in window)) {
             simulateSpeaking(spokenContent);
             return;
         }
 
-        try {
-            window.speechSynthesis.cancel();
-        } catch (e) {
-            console.warn(e);
+        const wasSpeaking = window.speechSynthesis.speaking || window.speechSynthesis.pending;
+        if (wasSpeaking) {
+            try {
+                window.speechSynthesis.cancel();
+            } catch (e) {
+                console.warn(e);
+            }
         }
 
         const utterance = new SpeechSynthesisUtterance(spokenContent);
@@ -283,26 +291,53 @@ const LiveTalkSession = ({ onSpeakingChange }) => {
             cleanup();
         };
 
-        if (window.speechSynthesis.paused) {
-            window.speechSynthesis.resume();
+        const startSpeech = () => {
+            if (window.speechSynthesis.paused) {
+                window.speechSynthesis.resume();
+            }
+            window.speechSynthesis.speak(utterance);
+        };
+
+        // Avoid Chromium's same-tick cancel()+speak() race where the newly queued utterance is cancelled
+        if (wasSpeaking) {
+            setTimeout(startSpeech, 60);
+        } else {
+            startSpeech();
         }
-        window.speechSynthesis.speak(utterance);
+    };
+
+    const extractTtsErrorReason = async (err) => {
+        try {
+            const data = err?.response?.data;
+            if (data instanceof Blob) {
+                const text = await data.text();
+                const parsed = JSON.parse(text);
+                return parsed?.message || parsed?.error || `HTTP ${err.response.status}`;
+            }
+            if (data?.message) return data.message;
+        } catch (_) {}
+        return err?.response?.status ? `HTTP ${err.response.status}` : (err?.message || 'Unknown TTS error');
     };
 
     // Primary OpenAI Neural TTS playback with automatic browser speechSynthesis fallback
     const speakText = async (text) => {
         if (!isVoiceOutputEnabled) {
+            isPreparingSpeechRef.current = false;
             scheduleWakeWordRestart(500);
             return;
         }
 
         const spokenContent = cleanTextForSpeech(text);
         if (!spokenContent) {
+            isPreparingSpeechRef.current = false;
             scheduleWakeWordRestart(500);
             return;
         }
 
         const requestSeq = ++speakRequestSeqRef.current;
+        isPreparingSpeechRef.current = true;
+        stopWakeWordListener();
+
         if (ttsAbortControllerRef.current) {
             ttsAbortControllerRef.current.abort();
         }
@@ -317,11 +352,18 @@ const LiveTalkSession = ({ onSpeakingChange }) => {
             );
 
             if (requestSeq !== speakRequestSeqRef.current || abortController.signal.aborted) {
+                isPreparingSpeechRef.current = false;
                 return;
             }
 
             const audioBlob = response.data;
-            if (!audioBlob || audioBlob.size === 0) {
+            const isValidAudio = audioBlob && audioBlob.size > 0 && (
+                !audioBlob.type ||
+                audioBlob.type.startsWith('audio/') ||
+                audioBlob.type === 'application/octet-stream'
+            );
+            if (!isValidAudio) {
+                console.warn('Unexpected /voice/speak payload type:', audioBlob?.type);
                 speakWithBrowserFallback(spokenContent);
                 return;
             }
@@ -332,9 +374,13 @@ const LiveTalkSession = ({ onSpeakingChange }) => {
 
             const audio = getOrCreateAudioElement();
             audio.pause();
+            audio.volume = 1.0;
+            audio.muted = false;
             audio.src = objectUrl;
+            audio.load();
 
             const cleanupAudio = () => {
+                isPreparingSpeechRef.current = false;
                 setIsAiSpeaking(false);
                 onSpeakingChange?.(false);
                 audio.onplay = null;
@@ -345,6 +391,7 @@ const LiveTalkSession = ({ onSpeakingChange }) => {
             };
 
             audio.onplay = () => {
+                isPreparingSpeechRef.current = false;
                 setIsAiSpeaking(true);
                 onSpeakingChange?.(true);
                 stopWakeWordListener();
@@ -357,12 +404,23 @@ const LiveTalkSession = ({ onSpeakingChange }) => {
             await audio.play();
         } catch (err) {
             if (err?.name === 'CanceledError' || err?.name === 'AbortError' || err?.code === 'ERR_CANCELED') {
+                isPreparingSpeechRef.current = false;
                 return;
             }
             if (requestSeq !== speakRequestSeqRef.current) {
+                isPreparingSpeechRef.current = false;
                 return;
             }
-            console.debug('OpenAI TTS unavailable or blocked, using browser fallback:', err?.message || err);
+            const reason = await extractTtsErrorReason(err);
+            console.warn('OpenAI TTS unavailable, falling back to browser voice:', reason);
+            if (!hasShownTtsFallbackNoticeRef.current) {
+                hasShownTtsFallbackNoticeRef.current = true;
+                notification.warning({
+                    message: 'Using Browser Voice Fallback',
+                    description: `OpenAI voice could not be played (${reason}).`,
+                    duration: 6
+                });
+            }
             speakWithBrowserFallback(spokenContent);
         } finally {
             if (ttsAbortControllerRef.current === abortController) {
@@ -373,6 +431,7 @@ const LiveTalkSession = ({ onSpeakingChange }) => {
 
     const stopSpeaking = () => {
         speakRequestSeqRef.current += 1;
+        isPreparingSpeechRef.current = false;
         if (ttsAbortControllerRef.current) {
             ttsAbortControllerRef.current.abort();
             ttsAbortControllerRef.current = null;
@@ -424,6 +483,7 @@ const LiveTalkSession = ({ onSpeakingChange }) => {
                 isWakeWordEnabledRef.current &&
                 !isMicActiveRef.current &&
                 !isAiSpeakingRef.current &&
+                !isPreparingSpeechRef.current &&
                 !isWaitingForAiRef.current
             ) {
                 startWakeWordListener();
