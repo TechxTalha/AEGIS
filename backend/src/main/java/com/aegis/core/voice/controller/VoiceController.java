@@ -63,6 +63,7 @@ public class VoiceController {
             return ResponseEntity.ok()
                 .contentType(AUDIO_MPEG)
                 .cacheControl(CacheControl.noStore())
+                .header("X-Aegis-Tts-Provider", "openai")
                 .header(HttpHeaders.CONTENT_LENGTH, String.valueOf(audio.length))
                 .body(audio);
         } catch (OpenAiTtsService.TtsNotConfiguredException ex) {
@@ -79,7 +80,7 @@ public class VoiceController {
             logger.warn("TTS synthesis failed: {}", ex.getMessage());
             return ResponseEntity.status(HttpStatus.BAD_GATEWAY).body(Map.of(
                 "error", "TTS_SYNTHESIS_FAILED",
-                "message", "Unable to synthesize speech right now."
+                "message", ex.getMessage() != null ? ex.getMessage() : "Unable to synthesize speech right now."
             ));
         }
     }

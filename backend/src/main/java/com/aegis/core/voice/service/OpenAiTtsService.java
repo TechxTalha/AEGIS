@@ -111,7 +111,14 @@ public class OpenAiTtsService {
                     : "nova";
                 return callOpenAiSpeech(apiKey, "tts-1", fallbackVoice, cleaned, false);
             }
-            throw new TtsSynthesisException("OpenAI TTS request failed with status " + ex.getStatusCode(), ex);
+            int code = ex.getStatusCode().value();
+            String reason = switch (code) {
+                case 401 -> "OpenAI API key was rejected (401 Unauthorized).";
+                case 429 -> "OpenAI API quota or rate limit exceeded (429).";
+                case 403 -> "OpenAI API access denied (403).";
+                default -> "OpenAI TTS request failed with HTTP " + code + ".";
+            };
+            throw new TtsSynthesisException(reason, ex);
         } catch (Exception ex) {
             throw new TtsSynthesisException("OpenAI TTS request failed: " + ex.getMessage(), ex);
         }
